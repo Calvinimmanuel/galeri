@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin — Galeri Klien</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: {
+      colors: { ink: '#0a0a0f', panel: '#14141c', line: '#26262f', accent: '#6d7cff' }
+    } } };
+  </script>
+  <style>
+    html { scroll-behavior: smooth; }
+    .fadein { animation: fadein .3s ease both; }
+    @keyframes fadein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  </style>
+</head>
+<body class="bg-ink text-neutral-200 antialiased min-h-screen">
+
+  <header class="border-b border-line bg-panel/70 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-4 py-4">
+      <div class="flex items-center gap-2">
+        <span class="text-xl">🖥️</span>
+        <div>
+          <h1 class="text-sm font-semibold text-neutral-100 leading-tight">Admin — Galeri Klien</h1>
+          <p class="text-xs text-neutral-500">Kelola sesi klien dan pantau pilihan yang mereka kirim</p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-8">
+
+    <!-- Form buat sesi baru -->
+    <section class="bg-panel border border-line rounded-xl p-5">
+      <h2 class="text-base font-semibold text-neutral-100 mb-1">Buat Sesi Klien Baru</h2>
+      <p class="text-xs text-neutral-500 mb-4">Masukkan link folder Google Drive publik. Setelah dibuat, kirimkan link halaman client yang muncul ke klien.</p>
+
+      <form id="new-session-form" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs text-neutral-400 mb-1">Slug URL (opsional)</label>
+          <input id="slug-input" type="text" placeholder="klien-proyek-1" class="w-full bg-ink border border-line rounded-lg px-3 py-2.5 text-sm placeholder-neutral-600 focus:outline-none focus:border-accent" />
+        </div>
+        <div>
+          <label class="block text-xs text-neutral-400 mb-1">Link Folder Drive *</label>
+          <input id="folder-link" type="text" required placeholder="https://drive.google.com/drive/folders/..." class="w-full bg-ink border border-line rounded-lg px-3 py-2.5 text-sm placeholder-neutral-600 focus:outline-none focus:border-accent" />
+        </div>
+        <div>
+          <label class="block text-xs text-neutral-400 mb-1">Catatan Umum (opsional)</label>
+          <input id="catatan-input" type="text" placeholder="Contoh: Cek polaroid 24x36" class="w-full bg-ink border border-line rounded-lg px-3 py-2.5 text-sm placeholder-neutral-600 focus:outline-none focus:border-accent" />
+        </div>
+        <div class="md:col-span-3">
+          <button type="submit" class="w-full sm:w-auto bg-accent hover:bg-indigo-400 active:bg-indigo-500 text-white text-sm font-medium rounded-lg px-4 py-2.5 transition-colors">Buat Sesi</button>
+        </div>
+      </form>
+
+      <div id="form-status" class="mt-3 hidden"></div>
+    </section>
+
+    <!-- Daftar sesi -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-semibold text-neutral-100">Sesi Klien</h2>
+        <button id="refresh-btn" class="text-xs border border-line rounded-lg px-3 py-2 hover:bg-white/5 transition-colors">Refresh</button>
+      </div>
+      <div id="sessions-list" class="space-y-3"></div>
+    </section>
+  </main>
+
+<script>
+const API_BASE = 'http://localhost:3001/api';
+
+const $ = id => document.getElementById(id);
+
+const statusStyle = {
+  pending: 'bg-amber-950/60 border-amber-800 text-amber-300',
+  processing: 'bg-blue-950/60 border-blue-800 text-blue-300',
+  done: 'bg-emerald-950/60 border-emerald-800 text-emerald-300',
+};
+
+function showFormStatus(type, msg) {
+  const el = $('form-status');
+  el.classList.remove('hidden');
+  el.className = `mt-3 rounded-lg px-4 py-3 text-sm fadein ${type === 'error' ? 'bg-red-950/60 border border-red-800 text-red-300' : 'bg-emerald-950/50 border border-emerald-800 text-emerald-300'}`;
+  el.textContent = msg;
+}
+
+async function extractFolderId(url) {
+  const t = (url || '').trim();
+  if (!t) return null;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(t)) return t;
+  const m = t.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
+$('new-session-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const folderLink = $('folder-link').value.trim();
+  const slug = $('slug-input').value.trim();
+  const catatan = $('catatan-input').value.trim();
+
+  const folderId = await extractFolderId(folderLink);
+  if (!folderId) {
+    showFormStatus('error', 'Link folder Drive tidak valid. Gunakan format: https://drive.google.com/drive/folders/...');
+    return;
+  }
+
+  const fullLink = folderId.length > 50 && folderLink.length < 100 ? `https://drive.google.com/drive/folders/${folderId}` : folderLink;
+  // Actually simpler: use link or construct if needed
+  const body = {
+    link_folder_drive: folderLink,
+    catatan_umum: catatan,
+  };
+  if (slug) body.slug = slug;
+
+  try {
+    const res = await fetch(`${API_BASE}/sesi-client`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'Gagal membuat sesi');
+
+    showFormStatus('ok', 'Sesi dibuat. Buat link client:');
+    // Show the client link clearly
+    const clientUrl = `${location.origin}/client/?slug=${data.slug}`;
+    alert('Sesi berhasil dibuat!\n\nKirim link berikut ke klien:\n' + clientUrl + '\n\n(slug: ' + data.slug + ')');
+    loadSessions();
+  } catch (err) {
+    showFormStatus('error', err.message || 'Gagal membuat sesi.');
+  }
+});
+
+async function loadSessions() {
+  try {
+    const res = await fetch(`${API_BASE}/sesi-client`);
+    if (!res.ok) throw new Error('Gagal memuat sesi');
+    const sesis = await res.json();
+    renderSessions(sesis);
+  } catch (err) {
+    $('sessions-list').innerHTML = `<div class="bg-red-950/60 border border-red-800 text-red-300 rounded-lg px-4 py-3 text-sm">Error: ${err.message}</div>`;
+  }
+}
+
+async function renderPilihanCount(sesiId) {
+  try {
+    // We don't have a direct endpoint, so we'll fetch pilihan by sesi if we had it; for now just show "—"
+    return '—';
+  } catch (e) { return '—'; }
+}
+
+async function renderSessions(sesis) {
+  const el = $('sessions-list');
+  if (!sesis || sesis.length === 0) {
+    el.innerHTML = `<div class="text-center text-neutral-500 py-8 text-sm">Belum ada sesi. Buat sesi pertama di atas.</div>`;
+    return;
+  }
+  el.innerHTML = sesis.map(s => `
+    <div class="bg-panel border border-line rounded-xl p-4 fadein">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-sm font-semibold text-neutral-100">${s.slug}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-md ${statusStyle[s.status] || 'bg-neutral-800 text-neutral-400'} border">${s.status}</span>
+          </div>
+          <p class="text-xs text-neutral-500 mt-1 truncate">${s.link_folder_drive}</p>
+          ${s.catatan_umum ? `<p class="text-xs text-neutral-400 mt-1">Catatan: ${s.catatan_umum}</p>` : ''}
+          <p class="text-[10px] text-neutral-600 mt-1">Dibuat: ${new Date(s.created_at).toLocaleString('id-ID')}</p>
+        </div>
+        <div class="flex flex-col gap-2 sm:items-end">
+          <a href="/client/?slug=${s.slug}" target="_blank" class="text-xs bg-accent hover:bg-indigo-400 text-white rounded-lg px-3 py-2 text-center">Buka Halaman Client</a>
+          <button class="text-xs border border-line rounded-lg px-3 py-2 hover:bg-white/5 transition-colors" onclick="copyClientUrl('${s.slug}')">Copy Link Client</button>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function copyClientUrl(slug) {
+  const url = `${location.origin}/client/?slug=${slug}`;
+  navigator.clipboard.writeText(url).then(() => alert('Link disalin: ' + url));
+}
+
+$('refresh-btn').addEventListener('click', loadSessions);
+
+// Initial load
+loadSessions();
+</script>
+</body>
+</html>

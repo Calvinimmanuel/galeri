@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Galeri Foto Klien</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: {
+      colors: { ink: '#0a0a0f', panel: '#14141c', line: '#26262f', accent: '#6d7cff' }
+    } } };
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <style>
+    html { scroll-behavior: smooth; }
+    .fadein { animation: fadein .35s ease both; }
+    @keyframes fadein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  </style>
+</head>
+<body class="bg-ink text-neutral-200 antialiased min-h-screen">
+
+  <header class="border-b border-line bg-panel/70 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-4 py-4">
+      <div class="flex items-center gap-2">
+        <span class="text-xl">📸</span>
+        <div>
+          <h1 class="text-sm font-semibold text-neutral-100 leading-tight" id="client-name">Galeri Foto Klien</h1>
+          <p class="text-xs text-neutral-500" id="client-sub">Pilih foto yang ingin diedit</p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 pb-40 pt-6">
+
+    <!-- Status -->
+    <div id="status" class="mb-4"></div>
+
+    <!-- Empty state -->
+    <div id="empty-state" class="mt-16 text-center text-neutral-500">
+      <div class="text-5xl mb-4 opacity-40">📂</div>
+      <p class="text-sm">Memuat galeri…</p>
+    </div>
+
+    <!-- Summary -->
+    <div id="summary" class="hidden mt-6 mb-4 text-sm text-neutral-400"></div>
+
+    <!-- Grid -->
+    <div id="grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3"></div>
+  </main>
+
+  <!-- Sticky action bar -->
+  <div id="action-bar" class="hidden fixed bottom-0 inset-x-0 z-40 border-t border-line bg-panel/95 backdrop-blur">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+      <span class="text-sm text-neutral-300">Terpilih: <b id="sel-count" class="text-accent">0</b> foto</span>
+      <div class="flex-1"></div>
+      <button id="toggle-all" class="text-xs border border-line rounded-lg px-3 py-2 hover:bg-white/5 transition-colors">Pilih Semua / Batal</button>
+      <span id="zip-progress" class="text-xs text-neutral-500"></span>
+      <button id="submit-btn" disabled
+        class="text-xs bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 font-medium transition-colors">
+        Kirim Pilihan
+      </button>
+      <button id="zip-btn" disabled
+        class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 font-medium transition-colors">
+        ⬇ Download Terpilih (ZIP)
+      </button>
+    </div>
+  </div>
+
+  <!-- Lightbox modal -->
+  <div id="modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="relative w-full max-w-4xl max-h-full">
+      <button id="modal-close" class="absolute -top-10 right-0 text-neutral-400 hover:text-white text-3xl leading-none cursor-pointer" aria-label="Tutup">×</button>
+      <div id="modal-title" class="text-xs text-neutral-500 mb-2 truncate pr-10"></div>
+      <div id="modal-body" class="w-full flex items-center justify-center bg-black/40 rounded-lg overflow-hidden"></div>
+    </div>
+  </div>
+
+  <!-- Modal catatan -->
+  <div id="note-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-panel border border-line rounded-xl p-5">
+      <h3 class="text-sm font-semibold text-neutral-100 mb-3">Kirim Pilihan Klien</h3>
+      <p class="text-xs text-neutral-400 mb-3">Tambahkan catatan (opsional) sebelum mengirim.</p>
+      <textarea id="note-text" rows="3" placeholder="Catatan umum…" class="w-full bg-ink border border-line rounded-lg px-3 py-2 text-sm placeholder-neutral-600 focus:outline-none focus:border-accent"></textarea>
+      <div class="mt-4 flex gap-2">
+        <button id="note-cancel" class="flex-1 text-xs border border-line rounded-lg px-3 py-2 hover:bg-white/5 transition-colors">Batal</button>
+        <button id="note-confirm" class="flex-1 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg px-3 py-2 font-medium transition-colors">Kirim</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const API_BASE = 'http://localhost:3001/api';
+const $ = id => document.getElementById(id);
+
+let items = [];          // [{id, name, mime, size, thumb, kind, isHeic}]
+let selected = new Set();
+let currentSesiId = null;
+let pendingNote = false;
+
+const grid = $('grid'), status = $('status');
+
+function showStatus(type, html) {
+  const styles = {
+    error: 'bg-red-950/60 border-red-800 text-red-300',
+    warn: 'bg-amber-950/60 border-amber-800 text-amber-300',
+    success: 'bg-emerald-950/60 border-emerald-800 text-emerald-300',
+    info: 'bg-panel border-line text-neutral-400',
+  };
+  status.innerHTML = `<div class="border ${styles[type] || styles.info} rounded-lg px-4 py-3 text-sm fadein">${html}</div>`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function formatSize(bytes) {
+  if (!bytes) return '';
+  const n = Number(bytes);
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+function thumbAt(link, sz) {
+  if (!link) return '';
+  return link.replace(/sz=s\d+/, 'sz=' + sz);
+}
+
+/* ================= LOAD GALERI ================= */
+async function loadGaleri(slug) {
+  $('empty-state').classList.add('hidden');
+  showStatus('info', 'Memuat galeri…');
+
+  try {
+    const res = await fetch(`${API_BASE}/fotos/${encodeURIComponent(slug)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || 'Gagal memuat galeri (HTTP ' + res.status + ')');
+    }
+    const data = await res.json();
+    currentSesiId = data.sesi._id;
+
+    $('client-name').textContent = 'Galeri Foto — ' + data.sesi.slug;
+    if (data.sesi.catatan_umum) {
+      $('client-sub').textContent = data.sesi.catatan_umum;
+    }
+
+    items = data.photos.map(p => {
+      const isHeic = /\.(heic|heif)$/i.test(p.name) || p.mime === 'image/heif' || p.mime === 'image/heic';
+      return { ...p, isHeic };
+    });
+
+    if (!items.length) {
+      grid.innerHTML = '';
+      $('summary').classList.add('hidden');
+      showStatus('warn', 'Folder ini tidak berisi gambar atau video.');
+      $('empty-state').classList.remove('hidden');
+      $('action-bar').classList.add('hidden');
+      return;
+    }
+
+    renderGrid();
+    $('summary').classList.remove('hidden');
+    updateActionBar();
+    showStatus('success', `Berhasil memuat <b>${items.length}</b> foto/video.`);
+  } catch (err) {
+    grid.innerHTML = '';
+    showStatus('error', '⚠ ' + (err.message || 'Terjadi kesalahan saat memuat galeri.') + '<br><span class="text-xs opacity-80 mt-1 block">Pastikan link folder Drive benar dan API key di server sudah diisi.</span>');
+  }
+}
+
+/* ================= RENDER GRID ================= */
+function renderGrid() {
+  grid.innerHTML = items.map((it, idx) => `
+    <div data-id="${it.id}" class="gcard group relative bg-panel border border-line rounded-xl overflow-hidden cursor-pointer select-none transition-shadow fadein" style="animation-delay:${Math.min(idx * 0.02, .5)}s">
+      <div class="aspect-square bg-ink relative">
+        <img src="${it.thumb}" alt="${escapeHtml(it.name)}" loading="lazy" class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+        ${it.kind === 'video' ? `<span class="absolute top-2 left-2 bg-black/70 text-white text-[10px] font-bold tracking-wider rounded-md px-2 py-1 flex items-center gap-1">▶ VIDEO</span>` : ''}
+        ${it.isHeic ? `<span class="absolute top-2 right-2 bg-yellow-600/80 text-white text-[9px] font-bold tracking-wider rounded-md px-1.5 py-0.5">HEIC</span>` : ''}
+        <span class="absolute bottom-2 right-2 bg-black/70 text-neutral-300 text-[10px] rounded-md px-1.5 py-0.5">${formatSize(it.size)}</span>
+      </div>
+      <div class="p-2 flex items-center gap-1.5">
+        <input type="checkbox" data-cb="${it.id}" class="checkbox w-4 h-4 accent-indigo-500 shrink-0 cursor-pointer" />
+        <span class="text-[11px] text-neutral-400 truncate flex-1" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</span>
+        <button data-eye="${it.id}" title="Pratinjau" class="opacity-60 hover:opacity-100 text-sm shrink-0 cursor-pointer" aria-label="Pratinjau">👁</button>
+      </div>
+    </div>`).join('');
+
+  grid.querySelectorAll('.gcard').forEach(card => {
+    const id = card.dataset.id;
+    const cb = card.querySelector('.checkbox');
+    card.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
+      e.stopPropagation();
+      toggleSelect(id, true);
+    });
+    cb.addEventListener('click', e => e.stopPropagation());
+    cb.addEventListener('change', () => toggleSelect(id, cb.checked));
+    card.querySelector('[data-eye]').addEventListener('click', e => { e.stopPropagation(); openModal(id); });
+  });
+}
+
+function updateActionBar() {
+  $('sel-count').textContent = selected.size;
+  $('zip-btn').disabled = selected.size === 0;
+  $('submit-btn').disabled = selected.size === 0;
+  if (items.length) $('action-bar').classList.remove('hidden');
+}
+
+/* ================= SELEKSI ================= */
+function toggleSelect(id, force) {
+  const cb = grid.querySelector(`[data-cb="${id}"]`);
+  const checked = force !== undefined ? force : !selected.has(id);
+  if (checked) selected.add(id); else selected.delete(id);
+  if (cb) cb.checked = checked;
+  const card = cb ? cb.closest('.gcard') : null;
+  if (card) card.classList.toggle('card-selected', checked);
+  updateActionBar();
+}
+
+$('toggle-all').addEventListener('click', () => {
+  const allSelected = selected.size === items.length && items.length > 0;
+  items.forEach(it => toggleSelect(it.id, !allSelected));
+});
+
+/* ================= LIGHTBOX ================= */
+function openModal(id) {
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const body = $('modal-body');
+  $('modal-title').textContent = it.name + (it.size ? ' · ' + formatSize(it.size) : '');
+  body.innerHTML = it.kind === 'video'
+    ? `<iframe class="w-full aspect-video bg-black" src="https://drive.google.com/file/d/${it.id}/preview" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>`
+    : `<img src="${thumbAt(it.thumb, 1600)}" alt="${escapeHtml(it.name)}" class="max-h-[78vh] w-auto max-w-full object-contain" />`;
+  $('modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal() {
+  $('modal').classList.add('hidden');
+  $('modal-body').innerHTML = '';
+  document.body.style.overflow = '';
+}
+
+$('modal-close').addEventListener('click', closeModal);
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); $('note-modal').classList.add('hidden'); } });
+
+/* ================= KIRIM PILIHAN ================= */
+$('submit-btn').addEventListener('click', () => {
+  if (!selected.size) return;
+  $('note-modal').classList.remove('hidden');
+});
+
+$('note-cancel').addEventListener('click', () => $('note-modal').classList.add('hidden'));
+
+$('note-confirm').addEventListener('click', async () => {
+  const catatan = $('note-text').value.trim();
+  const btn = $('note-confirm');
+  btn.disabled = true;
+  btn.textContent = 'Mengirim…';
+
+  try {
+    const res = await fetch(`${API_BASE}/pilihan-client`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sesi_id: currentSesiId,
+        photo_ids: [...selected],
+        catatan_umum: catatan,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || 'Gagal mengirim pilihan');
+
+    $('note-modal').classList.add('hidden');
+    showStatus('success', 'Pilihan berhasil dikirim! Terima kasih.');
+    $('submit-btn').disabled = true;
+  } catch (err) {
+    alert('Gagal mengirim: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Kirim';
+  }
+});
+
+/* ================= DOWNLOAD (ZIP) ================= */
+function downloadOne(id) {
+  const it = items.find(x => x.id === id);
+  window.open(`https://drive.google.com/uc?export=media&id=${it.id}`, '_blank');
+}
+
+function zipUrl(id) {
+  return `https://www.googleapis.com/drive/v3/files/${id}?alt=media`;
+}
+
+$('zip-btn').addEventListener('click', async () => {
+  if (!selected.size) return;
+  const btn = $('zip-btn'), prog = $('zip-progress');
+  btn.disabled = true;
+  const list = items.filter(i => selected.has(i.id));
+
+  const zip = new JSZip();
+  const usedNames = {};
+  let ok = 0;
+  const failed = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      prog.textContent = `Mengunduh ${i + 1}/${list.length}…`;
+      let blob = null;
+      let attempt = 0;
+      while (attempt < 2) {
+        attempt++;
+        try {
+          const res = await fetch(zipUrl(it.id));
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          blob = await res.blob();
+          break;
+        } catch (err) {
+          if (attempt >= 2) throw err;
+          await new Promise(r => setTimeout(r, 800));
+        }
+      }
+      let name = it.name || ('file-' + it.id);
+      if (usedNames[name] !== undefined) {
+        const dot = name.lastIndexOf('.');
+        const base = dot > 0 ? name.slice(0, dot) : name;
+        const ext = dot > 0 ? name.slice(dot) : '';
+        usedNames[name]++;
+        name = `${base} (${usedNames[name]})${ext}`;
+      } else usedNames[name] = 0;
+      zip.file(name, blob);
+      ok++;
+    }
+    prog.textContent = 'Menggabungkan ZIP…';
+    const out = await zip.generateAsync({ type: 'blob' }, meta => {
+      prog.textContent = `Menggabungkan ZIP… ${Math.round(meta.percent)}%`;
+    });
+    saveAs(out, 'galeri-foto-klien.zip');
+    prog.textContent = 'Selesai ✓ (' + ok + '/' + list.length + ' file)';
+    if (failed.length) showStatus('warn', 'Sebagian file gagal masuk ZIP: ' + failed.join(', '));
+  } catch (err) {
+    prog.textContent = '';
+    showStatus('error', 'Gagal membuat ZIP: ' + (err.message || err));
+  } finally {
+    btn.disabled = false;
+    setTimeout(() => { prog.textContent = ''; }, 4000);
+  }
+});
+
+/* ================= INIT ================= */
+const params = new URLSearchParams(location.search);
+const slug = params.get('slug');
+
+if (!slug) {
+  showStatus('warn', 'Slug tidak ditemukan. Pastikan URL mengandung parameter <code>?slug=...</code>.');
+  $('empty-state').classList.remove('hidden');
+  $('empty-state').innerHTML = `<div class="text-5xl mb-4 opacity-40">🔗</div><p class="text-sm">Slug tidak ditemukan.</p><p class="text-xs mt-2 text-neutral-600">Pastikan Anda mengikuti link yang dikirim admin.</p>`;
+} else {
+  loadGaleri(slug);
+}
+</script>
+</body>
+</html>
