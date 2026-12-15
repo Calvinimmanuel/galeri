@@ -199,15 +199,19 @@ $('load-form').addEventListener('submit', async e => {
     }
 
     items = files
-      .filter(f => /^image\/|^video\//.test(f.mimeType))
-      .map(f => ({
-        id: f.id,
-        name: f.name,
-        mime: f.mimeType,
-        size: Number(f.size) || 0,
-        kind: f.mimeType.startsWith('video/') ? 'video' : 'image',
-        thumb: thumbAt(f.thumbnailLink, 600),
-      }));
+      .filter(f => /^image\/|^video\/|^application\/octet-stream/.test(f.mimeType) || /\.(heic|heif)$/i.test(f.name))
+      .map(f => {
+        const isHeic = /\.(heic|heif)$/i.test(f.name) || f.mimeType === 'image/heif' || f.mimeType === 'image/heic';
+        return {
+          id: f.id,
+          name: f.name,
+          mime: f.mimeType,
+          size: Number(f.size) || 0,
+          kind: f.mimeType.startsWith('video/') ? 'video' : 'image',
+          thumb: thumbAt(f.thumbnailLink, 600),
+          isHeic: isHeic
+        };
+      });
 
     selected = new Set();
     updateActionBar();
@@ -245,6 +249,8 @@ function renderGrid() {
             ▶ VIDEO
           </span>` : ''}
         <span class="absolute bottom-2 right-2 bg-black/70 text-neutral-300 text-[10px] rounded-md px-1.5 py-0.5">${formatSize(it.size)}</span>
+        ${it.isHeic ? `
+          <span class="absolute top-2 right-2 bg-yellow-600/80 text-white text-[9px] font-bold tracking-wider rounded-md px-1.5 py-0.5">HEIC</span>` : ''}
       </div>
       <div class="p-2 flex items-center gap-1.5">
         <input type="checkbox" data-cb="${it.id}" class="checkbox w-4 h-4 accent-indigo-500 shrink-0 cursor-pointer" />
@@ -349,10 +355,22 @@ $('zip-btn').addEventListener('click', async () => {
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
       prog.textContent = `Mengunduh ${i + 1}/${list.length}…`;
+      let blob = null;
+      let attempt = 0;
+      while (attempt < 2) {
+        attempt++;
+        try {
+          const res = await fetch(zipUrl(it.id));
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          blob = await res.blob();
+          break;
+        } catch (err) {
+          if (attempt >= 2) throw err;
+          // Retry once on transient errors (including 404 for HEIC/format issues)
+          await new Promise(r => setTimeout(r, 800));
+        }
+      }
       try {
-        const res = await fetch(zipUrl(it.id));
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const blob = await res.blob();
         // Nama unik di dalam ZIP
         let name = it.name || ('file-' + it.id);
         if (usedNames[name] !== undefined) {
@@ -374,8 +392,12 @@ $('zip-btn').addEventListener('click', async () => {
     });
     saveAs(out, 'galeri-media.zip');
     prog.textContent = 'Selesai ✓ (' + ok + '/' + list.length + ' file)';
-    if (failed.length) showStatus('warn', 'Sebagian file gagal masuk ZIP: ' + failed.join(', ') + '. Hasil unduhan tetap dibuat dari file yang berhasil.');
-    else showStatus('success', `ZIP berhasil diunduh (${ok} file, ${formatSize(out.size)}).`);
+    if (failed.length) {
+      const hasHeic = list.some(i => i.isHeic);
+      let note = 'Sebagian file gagal masuk ZIP: ' + failed.join(', ') + '. Hasil unduhan tetap dibuat dari file yang berhasil.';
+      if (hasHeic) note += '<br/><span class="text-xs opacity-80 mt-1 block">Catatan: File HEIC seringkali gagal diunduh via API jika dikompresi di Google Drive. Coba unduh satuan menggunakan tombol ⬇.</span>';
+      showStatus('warn', note);
+    } else showStatus('success', `ZIP berhasil diunduh (${ok} file, ${formatSize(out.size)}).`);
   } catch (err) {
     prog.textContent = '';
     showStatus('error', 'Gagal membuat ZIP: ' + (err.message || err));
