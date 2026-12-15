@@ -1,0 +1,26 @@
+Buatkan aplikasi web galeri media (foto dan video) berbasis client-side (HTML, CSS/Tailwind CSS, dan Vanilla JavaScript) dalam satu file `index.html` yang ringan, responsif, dan dapat di-hosting secara statis (seperti di Vercel atau GitHub Pages) untuk diakses publik.
+
+Fitur dan spesifikasi teknis yang harus dibuat:
+1. Input & Parsing Link Google Drive:
+   - Sediakan kolom input untuk menempelkan link folder Google Drive publik (yang sudah diatur ke "Anyone with the link - Viewer") serta tombol "Muat Galeri".
+   - Buat fungsi Regex untuk mengekstrak Folder ID secara otomatis dari berbagai format URL folder Google Drive.
+   - Sediakan variabel konfigurasi `const API_KEY = '...'` di bagian atas skrip untuk Google Drive API v3.
+
+2. Tampilan Grid Galeri & Optimasi Performa:
+   - Gunakan endpoint Google Drive API v3 (`files.list`) untuk mengambil daftar file gambar (`image/*`) dan video (`video/*`) di dalam folder tersebut (`files(id, name, mimeType, thumbnailLink, size)`).
+   - Tampilkan media dalam grid responsif (2 kolom di mobile hingga 5 kolom di desktop) dengan atribut `loading="lazy"` pada gambar agar ringan saat memuat banyak file.
+   - Tingkatkan resolusi `thumbnailLink` dari `=s220` menjadi `=s600` agar pratinjau terlihat tajam.
+   - Tambahkan badge penanda khusus pada item bertipe video beserta informasi ukuran file.
+
+3. Fitur Preview (Lightbox Modal):
+   - Sediakan tombol/ikon mata pada setiap card untuk membuka modal preview layar penuh sebelum user memilih/mengunduh.
+   - Di dalam modal, tampilkan gambar resolusi tinggi atau sematkan pemutar video menggunakan `https://drive.google.com/file/d/{FILE_ID}/preview` dalam elemen `<iframe>`.
+
+4. Multi-Select & Bulk Download (ZIP):
+   - Setiap item memiliki checkbox dan area klik untuk memilih/membatalkan pilihan, dengan highlight border saat terpilih.
+   - Sediakan action bar melayang (sticky) yang menampilkan jumlah item terpilih, tombol "Pilih Semua / Batal", dan tombol "Download Terpilih (.ZIP)".
+   - Gunakan library **JSZip** dan **FileSaver.js** (via CDN) untuk mengunduh file asli (`alt=media` dari Drive API) di latar belakang, menggabungkannya ke dalam satu arsip `.zip`, dan memicu unduhan otomatis di browser lengkap dengan indikator progres (misal: "Mengunduh 2/10...").
+   - Tambahkan juga tombol unduh satuan langsung pada tiap item sebagai alternatif jika ukuran video terlalu besar untuk di-ZIP di RAM browser.
+
+5. Desain UI/UX:
+   - Gunakan tema gelap (dark mode) modern yang minimalis dengan Tailwind CSS via CDN, lengkap dengan penanganan error yang jelas (misal jika link salah, folder kosong, atau folder masih terkunci/private).

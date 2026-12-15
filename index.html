@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Galeri Media — Google Drive</title>
+  <meta name="description" content="Galeri media (foto & video) dari folder Google Drive publik, dengan preview dan unduh massal ZIP." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: {
+      colors: { ink: '#0a0a0f', panel: '#14141c', line: '#26262f', accent: '#6d7cff' }
+    } } };
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+  <style>
+    html { scroll-behavior: smooth; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: #2a2a35; border-radius: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    .card-selected { border-color: #6d7cff !important; box-shadow: 0 0 0 2px rgba(109,124,255,.45); }
+    .skeleton { background: linear-gradient(100deg, #14141c 40%, #1d1d27 50%, #14141c 60%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+    @keyframes fadein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    .fadein { animation: fadein .35s ease both; }
+  </style>
+</head>
+<body class="bg-ink text-neutral-200 antialiased min-h-screen">
+
+  <!-- Header -->
+  <header class="border-b border-line bg-panel/70 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-col sm:flex-row sm:items-center gap-3">
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-xl">🖼️</span>
+        <div>
+          <h1 class="text-sm font-semibold text-neutral-100 leading-tight">Galeri Media Drive</h1>
+          <p class="text-xs text-neutral-500">Foto & video dari folder Google Drive publik</p>
+        </div>
+      </div>
+      <form id="load-form" class="flex-1 flex gap-2 mt-3 sm:mt-0" novalidate>
+        <input id="drive-url" type="text" placeholder="Tempel link folder Google Drive publik… (https://drive.google.com/drive/folders/…)"
+          class="flex-1 min-w-0 bg-ink border border-line rounded-lg px-3 py-2.5 text-sm placeholder-neutral-600 focus:outline-none focus:border-accent transition-colors" />
+        <button type="submit" id="load-btn"
+          class="shrink-0 bg-accent hover:bg-indigo-400 active:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg px-4 py-2.5 transition-colors">
+          Muat Galeri
+        </button>
+      </form>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 pb-36">
+
+    <!-- Status / error area -->
+    <div id="status" class="mt-6"></div>
+
+    <!-- Empty state -->
+    <div id="empty-state" class="mt-16 text-center text-neutral-500">
+      <div class="text-5xl mb-4 opacity-40">📂</div>
+      <p class="text-sm">Tempel link folder Google Drive di atas, lalu klik <b class="text-neutral-300">Muat Galeri</b>.</p>
+      <p class="text-xs mt-2 text-neutral-600 max-w-md mx-auto">Folder harus diatur publik: <i>Bagikan → Siapa pun yang memiliki tautan → Pelihat</i>. Pastikan juga API key di bagian atas file sudah diisi.</p>
+    </div>
+
+    <!-- Summary -->
+    <div id="summary" class="hidden mt-6 mb-4 text-sm text-neutral-400"></div>
+
+    <!-- Grid -->
+    <div id="grid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3"></div>
+  </main>
+
+  <!-- Sticky action bar -->
+  <div id="action-bar" class="hidden fixed bottom-0 inset-x-0 z-40 border-t border-line bg-panel/95 backdrop-blur">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center gap-3">
+      <span class="text-sm text-neutral-300">Terpilih: <b id="sel-count" class="text-accent">0</b> item</span>
+      <div class="flex-1"></div>
+      <button id="toggle-all" class="text-xs border border-line rounded-lg px-3 py-2 hover:bg-white/5 transition-colors">Pilih Semua / Batal</button>
+      <span id="zip-progress" class="text-xs text-neutral-500"></span>
+      <button id="zip-btn" disabled
+        class="text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg px-4 py-2 font-medium transition-colors">
+        ⬇ Download Terpilih (.ZIP)
+      </button>
+    </div>
+  </div>
+
+  <!-- Lightbox modal -->
+  <div id="modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="relative w-full max-w-4xl max-h-full">
+      <button id="modal-close" class="absolute -top-10 right-0 text-neutral-400 hover:text-white text-3xl leading-none cursor-pointer" aria-label="Tutup">×</button>
+      <div id="modal-title" class="text-xs text-neutral-500 mb-2 truncate pr-10"></div>
+      <div id="modal-body" class="w-full flex items-center justify-center bg-black/40 rounded-lg overflow-hidden"></div>
+    </div>
+  </div>
+
+<script>
+/* ================= KONFIGURASI ================= */
+const API_KEY = '...'; // Ganti dengan API key Google Drive API v3 milikmu (enable: Drive API)
+
+/* ================= STATE ================= */
+let items = [];          // [{id, name, mimeType, size, thumb, kind}]
+let selected = new Set();
+
+const $ = id => document.getElementById(id);
+const grid = $('grid'), status = $('status'), actionBar = $('action-bar');
+
+/* ================= UTIL ================= */
+function formatSize(bytes) {
+  if (!bytes) return '';
+  const n = Number(bytes);
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+// Ekstrak Folder ID dari berbagai format URL Google Drive
+function extractFolderId(url) {
+  const t = (url || '').trim();
+  if (!t) return null;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(t)) return t; // ID polos
+  const pats = [
+    /\/drive\/folders\/([a-zA-Z0-9_-]+)/,
+    /\/folders\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/,
+    /\/drive\/my-drive\/([a-zA-Z0-9_-]+)/,
+  ];
+  for (const p of pats) {
+    const m = t.match(p);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+// thumbnailLink bawaan =s220 → naikkan resolusi
+function thumbAt(link, sz) {
+  if (!link) return '';
+  return link.replace(/sz=s\d+/, 'sz=' + sz);
+}
+
+function showStatus(type, html) {
+  const styles = {
+    error:   'bg-red-950/60 border-red-800 text-red-300',
+    warn:    'bg-amber-950/60 border-amber-800 text-amber-300',
+    success: 'bg-emerald-950/50 border-emerald-800 text-emerald-300',
+    info:    'bg-panel border-line text-neutral-400',
+  };
+  status.innerHTML = type === 'idle' ? '' :
+    `<div class="border ${styles[type]} rounded-lg px-4 py-3 text-sm fadein">${html}</div>`;
+}
+
+/* ================= MUAT GALERI ================= */
+$('load-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const url = $('drive-url').value;
+
+  if (!API_KEY || API_KEY === '...' || API_KEY.includes('YOUR_KEY')) {
+    showStatus('error', 'API key belum diisi. Buka file HTML ini, ganti <code>const API_KEY = \'...\'</code> di bagian atas skrip dengan API key Google Drive API v3 milikmu.');
+    return;
+  }
+
+  const folderId = extractFolderId(url);
+  if (!folderId) {
+    showStatus('error', 'Link folder tidak valid. Gunakan format seperti <code>https://drive.google.com/drive/folders/&#123;FOLDER_ID&#125;</code> (folder harus berbagi publik).');
+    return;
+  }
+
+  $('load-btn').disabled = true;
+  showStatus('info', 'Memuat folder <b class="text-neutral-200">' + folderId + '</b>…');
+  renderSkeletons(10);
+
+  try {
+    const q = encodeURIComponent("'" + folderId + "' in parents and trashed = false");
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}` +
+      `&pageSize=1000&fields=files(id,name,mimeType,thumbnailLink,size),nextPageToken` +
+      `&orderBy=name&key=${encodeURIComponent(API_KEY)}`
+    );
+
+    if (!res.ok) {
+      let msg = 'Gagal memuat folder (HTTP ' + res.status + ').';
+      if (res.status === 403) msg = 'Akses ditolak. Cek: (1) folder dibagikan ke <i>Siapa pun yang memiliki tautan – Pelihat</i>, (2) API key valid & Drive API diaktifkan, (3) API key tidak dibatasi oleh referrer HTTP.';
+      if (res.status === 404) msg = 'Folder tidak ditemukan. Pastikan link folder benar.';
+      if (res.status === 429) msg = 'Batas kuota API terlampaui, tunggu sebentar lalu coba lagi.';
+      throw new Error(msg);
+    }
+
+    const data = await res.json();
+    let files = data.files || [];
+
+    // Pagination bila lebih dari 1000 file
+    let pageToken = data.nextPageToken;
+    while (pageToken) {
+      const r2 = await fetch(
+        `https://www.googleapis.com/drive/v3/files?spaceId=drive&pageSize=1000&pageToken=${encodeURIComponent(pageToken)}` +
+        `&q=${encodeURIComponent(`'${folderId}' in parents and trashed=false`)}` +
+        `&fields=files(id,name,mimeType,thumbnailLink,size),nextPageToken&key=${encodeURIComponent(API_KEY)}`
+      );
+      const d2 = await r2.json();
+      files = files.concat(d2.files || []);
+      pageToken = d2.nextPageToken;
+    }
+
+    items = files
+      .filter(f => /^image\/|^video\//.test(f.mimeType))
+      .map(f => ({
+        id: f.id,
+        name: f.name,
+        mime: f.mimeType,
+        size: Number(f.size) || 0,
+        kind: f.mimeType.startsWith('video/') ? 'video' : 'image',
+        thumb: thumbAt(f.thumbnailLink, 600),
+      }));
+
+    selected = new Set();
+    updateActionBar();
+
+    if (!items.length) {
+      grid.innerHTML = '';
+      showStatus('warn', 'Folder tidak kosong? Tidak ditemukan file gambar/video. Pastikan file berada <i>langsung</i> di dalam folder (bukan sub-folder) dan bertipe gambar atau video.');
+      return;
+    }
+
+    renderGrid();
+    showStatus('success', `Berhasil memuat <b>${items.length}</b> media (${items.filter(i=>i.kind==='image').length} foto, ${items.filter(i=>i.kind==='video').length} video).`);
+  } catch (err) {
+    grid.innerHTML = '';
+    showStatus('error', '⚠ ' + (err.message || 'Terjadi kesalahan saat memuat galeri.'));
+  } finally {
+    $('load-btn').disabled = false;
+  }
+});
+
+function renderSkeletons(n) {
+  grid.innerHTML = Array.from({ length: n }, () =>
+    `<div class="aspect-square rounded-xl skeleton"></div>`).join('');
+}
+
+/* ================= RENDER GRID ================= */
+function renderGrid() {
+  grid.innerHTML = items.map((it, idx) => `
+    <div data-id="${it.id}" class="gcard group relative bg-panel border border-line rounded-xl overflow-hidden cursor-pointer select-none transition-shadow" style="animation: fadein .3s ${Math.min(idx * 0.02, .5)}s both">
+      <div class="aspect-square bg-ink relative">
+        <img src="${it.thumb}" alt="${escapeHtml(it.name)}" loading="lazy"
+             class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+        ${it.kind === 'video' ? `
+          <span class="absolute top-2 left-2 bg-black/70 text-white text-[10px] font-bold tracking-wider rounded-md px-2 py-1 flex items-center gap-1">
+            ▶ VIDEO
+          </span>` : ''}
+        <span class="absolute bottom-2 right-2 bg-black/70 text-neutral-300 text-[10px] rounded-md px-1.5 py-0.5">${formatSize(it.size)}</span>
+      </div>
+      <div class="p-2 flex items-center gap-1.5">
+        <input type="checkbox" data-cb="${it.id}" class="checkbox w-4 h-4 accent-indigo-500 shrink-0 cursor-pointer" />
+        <span class="text-[11px] text-neutral-400 truncate flex-1" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</span>
+        <button data-eye="${it.id}" title="Pratinjau" class="opacity-60 hover:opacity-100 text-sm shrink-0 cursor-pointer" aria-label="Pratinjau">👁</button>
+        <button data-dl="${it.id}" title="Unduh file ini" class="opacity-60 hover:opacity-100 text-sm shrink-0 cursor-pointer" aria-label="Unduh">⬇</button>
+      </div>
+    </div>`).join('');
+
+  grid.querySelectorAll('.gcard').forEach(card => {
+    const id = card.dataset.id;
+    const cb = card.querySelector('.checkbox');
+    // Klik area kartu (kecuali tombol & checkbox) → toggle pilih
+    card.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
+      e.stopPropagation();
+      toggleSelect(id, true);
+    });
+    cb.addEventListener('click', e => { e.stopPropagation(); });
+    cb.addEventListener('change', () => toggleSelect(id, cb.checked));
+    card.querySelector('[data-eye]').addEventListener('click', e => { e.stopPropagation(); openModal(id); });
+    card.querySelector('[data-dl]').addEventListener('click', e => { e.stopPropagation(); downloadOne(id); });
+  });
+
+  $('summary').classList.remove('hidden');
+  $('summary').textContent = items.length + ' media di folder · ' +
+    items.reduce((a, i) => a + i.size, 0) && formatSize(items.reduce((a, i) => a + i.size, 0));
+  actionBar.classList.remove('hidden');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* ================= SELEKSI ================= */
+function toggleSelect(id, force) {
+  const cb = grid.querySelector(`[data-cb="${id}"]`);
+  const checked = force !== undefined ? force : !selected.has(id);
+  if (checked) selected.add(id); else selected.delete(id);
+  if (cb) cb.checked = checked;
+  const card = cb ? cb.closest('.gcard') : null;
+  if (card) card.classList.toggle('card-selected', checked);
+  updateActionBar();
+}
+
+function updateActionBar() {
+  $('sel-count').textContent = selected.size;
+  $('zip-btn').disabled = selected.size === 0;
+  if (items.length) actionBar.classList.remove('hidden');
+}
+
+$('toggle-all').addEventListener('click', () => {
+  const allSelected = selected.size === items.length && items.length > 0;
+  items.forEach(it => toggleSelect(it.id, !allSelected));
+});
+
+/* ================= LIGHTBOX ================= */
+function openModal(id) {
+  const it = items.find(x => x.id === id);
+  if (!it) return;
+  const body = $('modal-body');
+  $('modal-title').textContent = it.name + (it.size ? ' · ' + formatSize(it.size) : '');
+  body.innerHTML = it.kind === 'video'
+    ? `<iframe class="w-full aspect-video bg-black" src="https://drive.google.com/file/d/${it.id}/preview" frameborder="0" allow="autoplay; fullscreen" allowfullscreen></iframe>`
+    : `<img src="${thumbAt(it.thumb, 1600) || 'https://drive.google.com/file/d/' + it.id + '/preview'}" alt="${escapeHtml(it.name)}" class="max-h-[78vh] w-auto max-w-full object-contain" />`;
+  $('modal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+function closeModal() {
+  $('modal').classList.add('hidden');
+  $('modal-body').innerHTML = '';
+  document.body.style.overflow = '';
+}
+$('modal-close').addEventListener('click', closeModal);
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+/* ================= UNDUH ================= */
+function downloadOne(id) {
+  const it = items.find(x => x.id === id);
+  window.open(`https://drive.google.com/uc?export=media&id=${it.id}&key=${API_KEY}`, '_blank');
+}
+
+async function zipUrl(id) {
+  return `https://www.googleapis.com/drive/v3/files/${id}?alt=media&key=${encodeURIComponent(API_KEY)}`;
+}
+
+$('zip-btn').addEventListener('click', async () => {
+  if (!selected.size) return;
+  const btn = $('zip-btn'), prog = $('zip-progress');
+  btn.disabled = true;
+  const list = items.filter(i => selected.has(i.id));
+  const totalBytes = list.reduce((a, i) => a + i.size, 0);
+  if (totalBytes > 1.5 * 1024 * 1024 * 1024) {
+    showStatus('warn', `Total pilihan ${formatSize(totalBytes)} — cukup besar untuk di-ZIP di RAM browser. Pertimbangkan unduh satuan per item (ikon ⬇) atau pilih lebih sedikit.`);
+  }
+
+  const zip = new JSZip();
+  const usedNames = {};
+  let ok = 0, failed = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      prog.textContent = `Mengunduh ${i + 1}/${list.length}…`;
+      try {
+        const res = await fetch(zipUrl(it.id));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const blob = await res.blob();
+        // Nama unik di dalam ZIP
+        let name = it.name || ('file-' + it.id);
+        if (usedNames[name] !== undefined) {
+          const dot = name.lastIndexOf('.');
+          const base = dot > 0 ? name.slice(0, dot) : name;
+          const ext = dot > 0 ? name.slice(dot) : '';
+          usedNames[name]++;
+          name = `${base} (${usedNames[name]})${ext}`;
+        } else usedNames[name] = 0;
+        zip.file(name, blob);
+      } catch (err) {
+        failed.push(it.name + ' (' + (err.message || 'gagal') + ')');
+      }
+      ok++;
+    }
+    prog.textContent = 'Menggabungkan ZIP…';
+    const out = await zip.generateAsync({ type: 'blob' }, meta => {
+      prog.textContent = `Menggabungkan ZIP… ${Math.round(meta.percent)}%`;
+    });
+    saveAs(out, 'galeri-media.zip');
+    prog.textContent = 'Selesai ✓ (' + ok + '/' + list.length + ' file)';
+    if (failed.length) showStatus('warn', 'Sebagian file gagal masuk ZIP: ' + failed.join(', ') + '. Hasil unduhan tetap dibuat dari file yang berhasil.');
+    else showStatus('success', `ZIP berhasil diunduh (${ok} file, ${formatSize(out.size)}).`);
+  } catch (err) {
+    prog.textContent = '';
+    showStatus('error', 'Gagal membuat ZIP: ' + (err.message || err));
+  } finally {
+    btn.disabled = false;
+    setTimeout(() => { prog.textContent = ''; }, 4000);
+  }
+});
+</script>
+</body>
+</html>
